@@ -8,7 +8,11 @@ from unittest import mock
 from epic_switcher import core, paths
 
 
-def write_session(auth: Path, email: str, name: str, token: bytes) -> None:
+CRED = {}  # Administrador de credenciales simulado: {"c": dict}
+
+
+def write_session(auth: Path, email: str, name: str, token: bytes, refresh: bytes | None = None) -> None:
+    CRED["c"] = {"user": "credentials", "persist": 2, "blob": refresh or b"RT-" + token}
     auth.mkdir(parents=True, exist_ok=True)
     (auth / "auth.json").write_text(
         json.dumps({"prod": {"account_info": {"email": email, "display_name": name}}}), encoding="utf-8"
@@ -33,6 +37,14 @@ class CoreTests(unittest.TestCase):
         self.close = self.p_close.start()
         self.launch = self.p_launch.start()
         self.p_running.start()
+        CRED.clear()
+        mock.patch.object(core, "_cred_read", side_effect=lambda: dict(CRED["c"]) if "c" in CRED else None).start()
+        mock.patch.object(core, "_cred_write", side_effect=lambda c: CRED.__setitem__("c", dict(c))).start()
+        mock.patch.object(core, "_cred_delete", side_effect=lambda: CRED.pop("c", None)).start()
+        mock.patch.object(core, "_seal", side_effect=lambda c: json.dumps({**c, "blob": c["blob"].hex()}).encode()).start()
+        mock.patch.object(
+            core, "_unseal", side_effect=lambda d: (lambda x: {**x, "blob": bytes.fromhex(x["blob"])})(json.loads(d))
+        ).start()
 
     def tearDown(self):
         mock.patch.stopall()
@@ -81,14 +93,18 @@ class CoreTests(unittest.TestCase):
         b = core.save_current()
 
         (self.auth / "access-token-prod.dpapi").write_bytes(b"B2-rotado")
+        CRED["c"]["blob"] = b"RT-B2-rotado"
         core.switch_to(a.id)
 
         self.assertEqual(self.token(), b"A1")
-        self.assertEqual(core.active_profile_id(), a.id)
+        self.assertEqual(CRED["c"]["blob"], b"RT-A1")
+        core.switch_to(b.id)
+        self.assertEqual(CRED["c"]["blob"], b"RT-B2-rotado")
+        self.assertEqual(self.token(), b"B2-rotado")
+        self.assertEqual(core.active_profile_id(), b.id)
         self.assertEqual((paths.profiles_dir() / b.id / "auth" / "access-token-prod.dpapi").read_bytes(), b"B2-rotado")
-        self.assertEqual(len(list(paths.backups_dir().iterdir())), 1)
-        self.close.assert_called_once()
-        self.launch.assert_called_once()
+        self.assertEqual(self.close.call_count, 2)
+        self.assertEqual(self.launch.call_count, 2)
         self.assertFalse((self.egl / "auth.tmp").exists() or (self.egl / "auth.old").exists())
 
     def test_switch_auto_saves_unsaved_active_account(self):
@@ -120,6 +136,8 @@ class CoreTests(unittest.TestCase):
         write_session(self.auth, "a@x.com", "Ana", b"A1")
         core.prepare_add_account()
         self.assertFalse(self.auth.exists())
+        self.assertNotIn("c", CRED)
+        self.assertTrue(core.profile_is_complete(core.list_profiles()[0].id))
         self.assertEqual(len(core.list_profiles()), 1)
         self.launch.assert_called_once()
 
@@ -131,6 +149,28 @@ class CoreTests(unittest.TestCase):
             core.switch_to("nada")
         with self.assertRaises(core.ProfileNotFound):
             core.delete_profile("nada")
+
+    def test_save_requires_credential(self):
+        write_session(self.auth, "a@x.com", "Ana", b"A1")
+        CRED.clear()
+        with self.assertRaises(core.NoActiveSession):
+            core.save_current()
+
+    def test_incomplete_legacy_profile_is_rejected_without_changes(self):
+        write_session(self.auth, "a@x.com", "Ana", b"A1")
+        a = core.save_current()
+        (paths.profiles_dir() / a.id / core.CREDENTIAL_FILE).unlink()
+        write_session(self.auth, "b@x.com", "Beto", b"B1")
+        with self.assertRaises(core.SwitcherError):
+            core.switch_to(a.id)
+        self.assertEqual(self.token(), b"B1")
+        self.assertEqual(CRED["c"]["blob"], b"RT-B1")
+        self.close.assert_not_called()
+
+    def test_backup_includes_credential(self):
+        write_session(self.auth, "a@x.com", "Ana", b"A1")
+        dst = core.backup_auth()
+        self.assertTrue((dst / core.CREDENTIAL_FILE).is_file())
 
     def test_rename_and_delete(self):
         write_session(self.auth, "a@x.com", "Ana", b"A1")

@@ -14,7 +14,8 @@ El Epic Games Launcher nuevo (EGL v2, versión 0.139, instalado en `%LOCALAPPDAT
   api.json, device.json, ...     <- NO tocar
 ```
 
-La sesión activa es la carpeta `auth\`. Para cambiar de cuenta: cerrar el launcher, reemplazar `auth\` por la copia guardada de la otra cuenta y volver a abrir el launcher.
+**Corrección (v1.1):** la carpeta `auth\` no basta. El refresh token está en el Administrador de credenciales de Windows: es una credencial genérica `credentials.com.epicgames.eglv2.prod` (usuario `credentials`, unos 2500 bytes). Al arrancar, Epic la lee para restaurar la sesión (`Read refresh_token from keychain` → `Session restore successful`). La clave DPoP es de la máquina (`key_location=platform`), no de la cuenta.
+La sesión activa = credencial + carpeta `auth\`. Cada perfil guarda las dos; la credencial va serializada y cifrada con DPAPI en `credential.dpapi`. Para cambiar de cuenta: cerrar el launcher, reemplazar `auth\` por la copia guardada de la otra cuenta y volver a abrir el launcher.
 La DPAPI cifra para el usuario actual de Windows, así que la copia sirve en la misma PC y con el mismo usuario.
 
 ### Reglas importantes

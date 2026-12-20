@@ -1,6 +1,9 @@
-"""LÃ³gica del switcher: perfiles, detecciÃ³n de la cuenta activa, cambio y control del launcher.
+"""Lógica del switcher: perfiles, detección de la cuenta activa, cambio y control del launcher.
 
-Nunca se lee ni se registra el contenido del token: solo se copian archivos.
+La sesión de EGL v2 tiene dos partes y ambas se intercambian:
+  - la carpeta auth\ (caché del access token + datos de la cuenta)
+  - la credencial de Windows con el refresh token (la que usa Epic para restaurar la sesión)
+Nunca se interpreta ni se registra el contenido de los tokens: solo se copian bytes.
 """
 from __future__ import annotations
 
@@ -15,10 +18,11 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
-from . import paths
+from . import paths, wincred
 
 LAUNCHER_PROCESSES = ("EpicGamesLauncher.exe", "EpicWebHelper.exe")
 MAX_BACKUPS = 5
+CREDENTIAL_FILE = "credential.dpapi"
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -46,7 +50,7 @@ class Profile:
 # ---------------------------------------------------------------- cuenta activa
 
 def current_account() -> dict | None:
-    """Devuelve {email, display_name} de la sesiÃ³n activa, o None."""
+    """Devuelve {email, display_name} de la sesión activa, o None."""
     try:
         data = json.loads((paths.auth_dir() / "auth.json").read_text(encoding="utf-8"))
         info = data["prod"]["account_info"]
@@ -62,6 +66,45 @@ def profile_id_for(email: str, display_name: str = "") -> str:
     base = display_name or email.split("@")[0]
     slug = re.sub(r"[^a-z0-9]+", "-", base.lower()).strip("-") or "cuenta"
     return f"{slug}-{hashlib.sha1(email.lower().encode()).hexdigest()[:8]}"
+
+
+# ---------------------------------------------------------------- credencial de Windows
+
+def _cred_read() -> dict | None:
+    return wincred.read()
+
+
+def _cred_write(cred: dict) -> None:
+    wincred.write(cred)
+
+
+def _cred_delete() -> None:
+    wincred.delete()
+
+
+def _seal(cred: dict) -> bytes:
+    return wincred.seal(cred)
+
+
+def _unseal(data: bytes) -> dict:
+    return wincred.unseal(data)
+
+
+def _store_credential(dest_dir: Path) -> bool:
+    """Guarda (cifrada) la credencial actual de Epic en dest_dir. Devuelve False si no existe."""
+    cred = _cred_read()
+    if cred is None:
+        return False
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    tmp = dest_dir / (CREDENTIAL_FILE + ".tmp")
+    tmp.write_bytes(_seal(cred))
+    os.replace(tmp, dest_dir / CREDENTIAL_FILE)
+    return True
+
+
+def profile_is_complete(profile_id: str) -> bool:
+    d = paths.profiles_dir() / profile_id
+    return (d / "auth" / "auth.json").is_file() and (d / CREDENTIAL_FILE).is_file()
 
 
 # ---------------------------------------------------------------- perfiles
@@ -98,7 +141,7 @@ def active_profile_id() -> str | None:
 
 
 def _replace_dir(src: Path, dst: Path) -> None:
-    """Copia src sobre dst: primero a un temporal y despuÃ©s lo intercambia."""
+    """Copia src sobre dst: primero a un temporal y después lo intercambia."""
     tmp = dst.with_name(dst.name + ".tmp")
     old = dst.with_name(dst.name + ".old")
     for leftover in (tmp, old):
@@ -115,11 +158,17 @@ def _replace_dir(src: Path, dst: Path) -> None:
 def save_current(name: str | None = None) -> Profile:
     acc = current_account()
     if not acc:
-        raise NoActiveSession("No hay ninguna sesiÃ³n de Epic activa.")
+        raise NoActiveSession("No hay ninguna sesión de Epic activa.")
     pid = profile_id_for(acc["email"], acc["display_name"])
     profiles = list_profiles()
     existing = next((p for p in profiles if p.id == pid), None)
+    if _cred_read() is None:
+        raise NoActiveSession(
+            "Epic no tiene la sesión guardada en el Administrador de credenciales. "
+            "Abre Epic, inicia sesión y vuelve a intentarlo."
+        )
     _replace_dir(paths.auth_dir(), paths.profiles_dir() / pid / "auth")
+    _store_credential(paths.profiles_dir() / pid)
     now = datetime.now().isoformat(timespec="seconds")
     if existing:
         existing.saved_at = now
@@ -164,6 +213,7 @@ def backup_auth() -> Path | None:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     dst = root / stamp
     shutil.copytree(src, dst / "auth")
+    _store_credential(dst)
     for old in sorted(p for p in root.iterdir() if p.is_dir())[:-MAX_BACKUPS]:
         shutil.rmtree(old, ignore_errors=True)
     return dst
@@ -217,22 +267,31 @@ def launch_launcher() -> None:
 def _save_active_if_any() -> None:
     """Guarda la cuenta activa (los tokens rotan) para no perderla al cambiar."""
     if current_account():
-        save_current()
+        try:
+            save_current()
+        except NoActiveSession:
+            pass  # sin credencial no hay sesión restaurable que guardar; el backup la conserva
 
 
 def switch_to(profile_id: str, launch: bool = True) -> Profile:
     profile = get_profile(profile_id)
-    src = paths.profiles_dir() / profile_id / "auth"
-    if not (src / "auth.json").is_file():
-        raise SwitcherError(f"La copia de '{profile.name}' estÃ¡ incompleta; guÃ¡rdala de nuevo.")
+    pdir = paths.profiles_dir() / profile_id
+    src = pdir / "auth"
+    if not profile_is_complete(profile_id):
+        raise SwitcherError(
+            f"La copia de '{profile.name}' está incompleta (se guardó con una versión anterior). "
+            "Inicia sesión con esa cuenta en Epic y pulsa 'Guardar cuenta actual'."
+        )
+    target_cred = _unseal((pdir / CREDENTIAL_FILE).read_bytes())  # falla antes de tocar nada
     if active_profile_id() == profile_id:
-        # Ya es la cuenta activa: su token en uso es mÃ¡s nuevo que la copia, no se toca.
+        # Ya es la cuenta activa: su token en uso es más nuevo que la copia, no se toca.
         if launch and not is_launcher_running():
             launch_launcher()
         return profile
     close_launcher()
     _save_active_if_any()
     backup_auth()
+    _cred_write(target_cred)
     _replace_dir(src, paths.auth_dir())
     if launch:
         launch_launcher()
@@ -243,6 +302,7 @@ def prepare_add_account(launch: bool = True) -> None:
     close_launcher()
     _save_active_if_any()
     backup_auth()
+    _cred_delete()  # solo en local: no cierra la sesión en el servidor
     auth = paths.auth_dir()
     if auth.exists():
         shutil.rmtree(auth)

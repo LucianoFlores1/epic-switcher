@@ -135,7 +135,13 @@ class App(tk.Tk):
         active_id = core.active_profile_id()
         acc = core.current_account()
 
-        if acc and not active_id:
+        if acc and active_id and not core.profile_is_complete(active_id):
+            self.notice.configure(
+                text="  La cuenta activa se guardó con una versión anterior. "
+                "Pulsa 'Guardar cuenta actual' para actualizarla.  "
+            )
+            self.notice.pack(fill="x", padx=18, pady=(0, 8), before=self.canvas.master, ipady=6)
+        elif acc and not active_id:
             self.notice.configure(
                 text=f"  La sesión activa ({acc['display_name']}) no está guardada. "
                 "Pulsa 'Guardar cuenta actual' para añadirla.  "
@@ -167,6 +173,8 @@ class App(tk.Tk):
         if active:
             tk.Label(top, text=" ACTIVA ", bg=ACCENT, fg=FG, font=(FONT, 7, "bold")).pack(side="left", padx=8)
         tk.Label(info, text=p.email, bg=bg, fg=MUTED, font=(FONT, 9)).pack(anchor="w")
+        if not core.profile_is_complete(p.id):
+            tk.Label(info, text="Hay que guardarla de nuevo", bg=bg, fg="#ffd479", font=(FONT, 8)).pack(anchor="w")
 
         menu_btn = tk.Menubutton(card, text="⋯", bg=bg, fg=MUTED, activebackground=bg, activeforeground=FG,
                                  relief="flat", font=(FONT, 12), cursor="hand2")
