@@ -1,8 +1,10 @@
 """Interfaz tkinter de Epic Switcher."""
 from __future__ import annotations
 
+import sys
 import threading
 import tkinter as tk
+from pathlib import Path
 from tkinter import messagebox, simpledialog
 
 from . import core
@@ -18,6 +20,11 @@ DISABLED = "#3a3a40"
 FONT = "Segoe UI"
 
 
+def _icon_path() -> Path:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return base / "assets" / "icon.ico"
+
+
 class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
@@ -25,6 +32,10 @@ class App(tk.Tk):
         self.geometry("440x560")
         self.minsize(380, 420)
         self.configure(bg=BG)
+        try:
+            self.iconbitmap(default=str(_icon_path()))
+        except tk.TclError:
+            pass
         self._busy = False
         self._buttons: list[tk.Button] = []
 
@@ -213,4 +224,11 @@ class App(tk.Tk):
 
 
 def run() -> None:
+    if sys.platform == "win32":
+        try:  # icono propio en la barra de tareas (y no el de Python)
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("EpicSwitcher.App")
+        except (AttributeError, OSError):
+            pass
     App().mainloop()

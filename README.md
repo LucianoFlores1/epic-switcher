@@ -1,10 +1,12 @@
+<p align="center"><img src="assets/logo.png" width="128" alt="Logo de Epic Switcher"></p>
+
 # Epic Switcher
 
 Cambia de cuenta de Epic Games con un clic, sin cerrar sesión y volver a iniciarla.
 
 ## Uso
 
-Doble clic en `run.pyw`, o ejecuta `python -m epic_switcher`.
+Abre `EpicSwitcher.exe` (ver *Generar el .exe*). También puedes abrir `run.pyw` o ejecutar `python -m epic_switcher`.
 
 ### Primera vez: registrar tus cuentas
 1. Abre Epic con tu cuenta A y pulsa **Guardar cuenta actual**.
@@ -37,3 +39,9 @@ El Epic Games Launcher (EGL v2) guarda la sesión en `%LOCALAPPDATA%\com.epicgam
 ```
 python -m unittest discover -s tests -v
 ```
+
+## Generar el .exe
+```
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+Crea `dist\EpicSwitcher.exe` (un solo archivo, con el logo como icono). El logo se genera con `tools/make_logo.py`.
