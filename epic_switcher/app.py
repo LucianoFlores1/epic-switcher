@@ -7,7 +7,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, simpledialog
 
-from . import core
+from . import __version__, core
 
 BG = "#121214"
 CARD = "#1e1e22"
@@ -28,7 +28,7 @@ def _icon_path() -> Path:
 class App(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("Epic Switcher")
+        self.title(f"Epic Switcher v{__version__}")
         self.geometry("440x560")
         self.minsize(380, 420)
         self.configure(bg=BG)
