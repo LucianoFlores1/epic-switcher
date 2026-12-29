@@ -93,3 +93,10 @@ Verificado en esta máquina: el Riot Client se ejecuta con `--persistence-path=%
 - Cambiar: cerrar el cliente y los juegos (`RiotClientServices`, `Riot Client`, `VALORANT*`, `LeagueClient*`, `League of Legends`) → guardar la cuenta activa → backup → copiar el archivo del perfil → abrir `RiotClientServices.exe` (ruta en `C:\ProgramData\Riot Games\RiotClientInstalls.json`).
 - Añadir cuenta: reemplazar el bloque `riot-login` por `persist: null`, conservando `rso-authenticator.tdid` (id de dispositivo).
 - Datos en `%APPDATA%\EpicSwitcher\riot\` (los perfiles de Epic siguen en su sitio de siempre).
+
+### Corrección v1.3.1 (verificado con el cliente real)
+- El Riot Client actual **no** usa `riot-login.persist`: con "Mantener sesión iniciada" guarda `psl.authorization.riot-client` (`id_token`, `refresh_token`, `refresh_token_write_count`...). Sin la casilla, `/rso-auth/v1/session` devuelve `persistLogin: false`, no hay refresh token y el cookie jar está vacío: esa sesión no se puede guardar.
+- El PUUID (`sub`) y el Riot ID (`acct.game_name#tag_line`) se leen de los claims del `id_token`.
+- "Añadir cuenta" vacía `psl` y `riot-login` y conserva `rso-authenticator.tdid`.
+- `RiotClientServices.exe` puede requerir elevación: con `subprocess.Popen` da WinError 740, así que se abre con ShellExecute (`os.startfile`).
+- Prueba real: después de guardar, cerrar el cliente y volver a abrirlo, la sesión se restauró sola en unos 3 s.

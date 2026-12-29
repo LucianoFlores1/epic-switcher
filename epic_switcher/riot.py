@@ -1,12 +1,13 @@
 """Cambio de cuenta del Riot Client (VALORANT, League of Legends, TFT, 2XKO...).
 
-El Riot Client guarda la sesión de "Mantener sesión iniciada" en
-%LOCALAPPDATA%\\Riot Games\\Riot Client\\Data\\RiotGamesPrivateSettings.yaml
-(bloque `riot-login: persist:` con las cookies de sesión). Sin esa casilla marcada, `persist` es null y
-no hay nada que guardar.
+Con "Mantener sesión iniciada", el Riot Client guarda la sesión en
+%LOCALAPPDATA%\\Riot Games\\Riot Client\\Data\\RiotGamesPrivateSettings.yaml:
+  - formato actual: bloque `psl: authorization: riot-client:` con id_token y refresh_token
+  - formato antiguo: bloque `riot-login: persist:` con las cookies de sesión
+Sin esa casilla, la sesión vive solo en memoria (persistLogin=false) y no hay nada que guardar.
 
 Para cambiar: cerrar el cliente y los juegos, poner el archivo de la cuenta elegida y abrir el cliente.
-Nunca se muestran ni registran los valores de las cookies: la cuenta se identifica por un hash del PUUID.
+Nunca se muestran ni registran los tokens: la cuenta se identifica por un hash del PUUID.
 """
 from __future__ import annotations
 
@@ -51,18 +52,36 @@ _TOP_LEVEL = re.compile(r"^\S[^:\n]*:", re.M)
 
 # ---------------------------------------------------------------- lectura del archivo de sesión
 
-def _riot_login_block(text: str) -> str:
-    """Texto del bloque de nivel superior `riot-login:` (vacío si no existe)."""
-    m = re.search(r"^riot-login:[^\n]*\n", text, re.M)
+def _top_block(text: str, name: str) -> str:
+    """Texto del bloque de nivel superior `name:` (vacío si no existe)."""
+    m = re.search(rf"^{re.escape(name)}:[^\n]*\n", text, re.M)
     if not m:
         return ""
     nxt = _TOP_LEVEL.search(text, m.end())
     return text[m.start(): nxt.start() if nxt else len(text)]
 
 
-def _has_session(text: str) -> bool:
+def _riot_login_block(text: str) -> str:
+    return _top_block(text, "riot-login")
+
+
+def _psl_block(text: str) -> str:
+    return _top_block(text, "psl")
+
+
+def _has_psl_session(text: str) -> bool:
+    """Formato actual del cliente: psl.authorization.riot-client con refresh_token."""
+    return bool(re.search(r'^\s+refresh_token:\s*"?[A-Za-z0-9_\-]', _psl_block(text), re.M))
+
+
+def _has_legacy_session(text: str) -> bool:
+    """Formato antiguo: riot-login.persist con cookies."""
     block = _riot_login_block(text)
     return bool(block) and not re.search(r"^\s+persist:\s*(null|~)\s*$", block, re.M)
+
+
+def _has_session(text: str) -> bool:
+    return _has_psl_session(text) or _has_legacy_session(text)
 
 
 def _cookie(text: str, name: str) -> str | None:
@@ -75,14 +94,38 @@ def _cookie(text: str, name: str) -> str | None:
     return None
 
 
+def _id_token_claims(text: str) -> dict:
+    """Claims (sin verificar firma) del id_token guardado en psl. Solo se usan sub y el Riot ID."""
+    m = re.search(r'^\s+id_token:\s*"?([A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*)', _psl_block(text), re.M)
+    if not m:
+        return {}
+    payload = m.group(1).split(".")[1]
+    try:
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except (ValueError, TypeError):
+        return {}
+
+
+def _puuid(text: str) -> str | None:
+    if _has_psl_session(text):
+        sub = _id_token_claims(text).get("sub")
+        if sub:
+            return sub
+    if _has_legacy_session(text):
+        return _cookie(text, "sub")
+    return None
+
+
+def riot_id_from_text(text: str) -> str | None:
+    acct = _id_token_claims(text).get("acct") or {}
+    name, tag = acct.get("game_name"), acct.get("tag_line")
+    return (f"{name}#{tag}" if tag else name) if name else None
+
+
 def account_key_from_text(text: str) -> str | None:
-    """Identificador estable de la cuenta: hash del PUUID (cookie `sub`). Nunca el valor en claro."""
-    if not _has_session(text):
-        return None
-    sub = _cookie(text, "sub")
-    if not sub:
-        return None
-    return hashlib.sha256(sub.encode()).hexdigest()[:16]
+    """Identificador estable de la cuenta: hash del PUUID. Nunca el valor en claro."""
+    sub = _puuid(text)
+    return hashlib.sha256(sub.encode()).hexdigest()[:16] if sub else None
 
 
 def _read_session_text() -> str | None:
@@ -93,17 +136,19 @@ def _read_session_text() -> str | None:
 
 
 def current_account() -> dict | None:
-    """{key} de la sesión persistida activa, o None si no hay sesión guardada por el cliente."""
+    """{key, display_name} de la sesión guardada por el cliente, o None."""
     text = _read_session_text()
     key = account_key_from_text(text) if text else None
-    return {"key": key} if key else None
+    return {"key": key, "display_name": riot_id_from_text(text) or ""} if key else None
 
 
 def clear_session_text(text: str) -> str:
-    """Quita la sesión (riot-login → persist: null) conservando el resto (p. ej. el id de dispositivo)."""
-    block = _riot_login_block(text)
-    empty = "riot-login:\n    persist: null\n"
-    return text.replace(block, empty) if block else text.rstrip("\n") + "\n" + empty
+    """Quita la sesión guardada (psl y riot-login) conservando el resto (p. ej. el id de dispositivo)."""
+    for name, empty in (("psl", "psl:\n    authorization:\n        riot-client: null\n"),
+                        ("riot-login", "riot-login:\n    persist: null\n")):
+        block = _top_block(text, name)
+        text = text.replace(block, empty) if block else text.rstrip("\n") + "\n" + empty
+    return text
 
 
 # ---------------------------------------------------------------- nombre (Riot ID) por la API local
@@ -222,7 +267,7 @@ def save_current(name: str | None = None) -> Profile:
     profiles = list_profiles()
     existing = next((p for p in profiles if p.id == pid), None)
     _atomic_copy(paths.riot_settings_file(), _profile_dir(pid) / SESSION_FILE)
-    riot_id = fetch_riot_id() if running_processes(CLIENT_PROCESSES) else None
+    riot_id = riot_id_from_text(text) or (fetch_riot_id() if running_processes(CLIENT_PROCESSES) else None)
     now = datetime.now().isoformat(timespec="seconds")
     if existing:
         existing.saved_at = now
@@ -288,7 +333,9 @@ def launch_client() -> None:
     exe = paths.riot_client_exe()
     if not exe:
         raise SwitcherError("No se encontró el Riot Client (RiotClientServices.exe).")
-    subprocess.Popen([str(exe)], cwd=str(exe.parent), creationflags=_NO_WINDOW)
+    # ShellExecute (como un doble clic): RiotClientServices.exe puede requerir elevación y
+    # subprocess.Popen falla en ese caso con WinError 740.
+    os.startfile(str(exe))  # type: ignore[attr-defined]
 
 
 # ---------------------------------------------------------------- operaciones

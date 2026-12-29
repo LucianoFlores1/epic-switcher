@@ -45,6 +45,31 @@ def session(puuid: str, ssid: str) -> str:
 EMPTY = HEADER + "riot-login:\n    persist: null\n" + TDID
 
 
+def _jwt(claims: dict) -> str:
+    import base64, json as _j
+    enc = lambda d: base64.urlsafe_b64encode(_j.dumps(d).encode()).decode().rstrip("=")
+    return f"{enc({'alg': 'RS256'})}.{enc(claims)}.firma"
+
+
+def psl_session(puuid: str, refresh: str, name: str = "Mario", tag: str = "LAS") -> str:
+    """Formato actual del Riot Client: la sesión vive en psl.authorization.riot-client."""
+    idt = _jwt({"sub": puuid, "acct": {"game_name": name, "tag_line": tag}})
+    return f"""psl:
+    authorization:
+        riot-client:
+            claims: []
+            id_token: "{idt}"
+            is_dpop_bound: false
+            refresh_token: "{refresh}"
+            refresh_token_write_count: 1
+            scopes:
+            - "openid"
+            - "account"
+riot-login:
+    persist: null
+""" + TDID
+
+
 class RiotTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -161,6 +186,38 @@ class RiotTests(unittest.TestCase):
             self.assertEqual(riot.fetch_riot_id(), "Mario#LAS")
         with mock.patch.object(riot, "_local_get", side_effect=[None, None]):
             self.assertIsNone(riot.fetch_riot_id())
+
+    def test_psl_format_detected_named_and_switched(self):
+        self.put(psl_session("PUUID-A", "RT-A1", "Mario", "LAS"))
+        acc = riot.current_account()
+        self.assertEqual(acc["display_name"], "Mario#LAS")
+        self.assertNotIn("PUUID", acc["key"])
+        a = riot.save_current()
+        self.assertEqual(a.name, "Mario#LAS")
+        self.put(psl_session("PUUID-B", "RT-B1", "Smurf", "123"))
+        self.assertIsNone(riot.active_profile_id())
+        b = riot.save_current()
+        self.put(psl_session("PUUID-B", "RT-B2-rotado", "Smurf", "123"))
+        riot.switch_to(a.id)
+        self.assertIn("RT-A1", self.f.read_text(encoding="utf-8"))
+        riot.switch_to(b.id)
+        self.assertIn("RT-B2-rotado", self.f.read_text(encoding="utf-8"))
+
+    def test_psl_key_matches_legacy_key_for_same_account(self):
+        self.put(psl_session("PUUID-A", "RT"))
+        k1 = riot.current_account()["key"]
+        self.put(session("PUUID-A", "S1"))
+        self.assertEqual(riot.current_account()["key"], k1)
+
+    def test_prepare_add_clears_psl_session_too(self):
+        self.put(psl_session("PUUID-A", "RT-A1"))
+        riot.prepare_add_account()
+        text = self.f.read_text(encoding="utf-8")
+        self.assertIsNone(riot.current_account())
+        self.assertNotIn("RT-A1", text)
+        self.assertIn("riot-client: null", text)
+        self.assertIn("DEVICE-ID", text)
+        self.assertEqual(len(riot.list_profiles()), 1)
 
     def test_epic_and_riot_profiles_are_separate(self):
         self.put(session("PUUID-A", "A1"))
