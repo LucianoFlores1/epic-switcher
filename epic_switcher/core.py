@@ -45,6 +45,7 @@ class Profile:
     email: str
     display_name: str
     saved_at: str
+    account_key: str = ""  # identificador estable no sensible (Riot: hash del PUUID)
 
 
 # ---------------------------------------------------------------- cuenta activa
@@ -225,33 +226,35 @@ def _run(args: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(args, capture_output=True, text=True, creationflags=_NO_WINDOW)
 
 
+def running_processes(names) -> list[str]:
+    """Nombres (de `names`) que están en ejecución. Una sola llamada a tasklist."""
+    out = _run(["tasklist", "/NH", "/FO", "CSV"]).stdout.lower()
+    running = {line.split('","')[0].strip('"') for line in out.splitlines() if line.startswith('"')}
+    return [n for n in names if n.lower() in running]
+
+
+def close_processes(names, label: str, timeout: float = 15) -> None:
+    """Cierra los procesos por nombre (sin /T: no mata hijos como juegos lanzados desde ellos)."""
+    if not running_processes(names):
+        return
+    for force in (False, True):
+        for name in running_processes(names):
+            _run(["taskkill", "/IM", name] + (["/F"] if force else []))
+        deadline = time.monotonic() + timeout / 2
+        while time.monotonic() < deadline:
+            if not running_processes(names):
+                time.sleep(1)  # margen para que se liberen los archivos
+                return
+            time.sleep(0.5)
+    raise SwitcherError(f"No se pudo cerrar {label}.")
+
+
 def is_launcher_running() -> bool:
-    for name in LAUNCHER_PROCESSES:
-        out = _run(["tasklist", "/FI", f"IMAGENAME eq {name}", "/NH", "/FO", "CSV"]).stdout
-        if name.lower() in out.lower():
-            return True
-    return False
+    return bool(running_processes(LAUNCHER_PROCESSES))
 
 
 def close_launcher(timeout: float = 15) -> None:
-    if not is_launcher_running():
-        return
-    for name in LAUNCHER_PROCESSES:
-        _run(["taskkill", "/IM", name])
-    deadline = time.monotonic() + timeout / 2
-    while time.monotonic() < deadline:
-        if not is_launcher_running():
-            return
-        time.sleep(0.5)
-    for name in LAUNCHER_PROCESSES:
-        _run(["taskkill", "/IM", name, "/F"])
-    deadline = time.monotonic() + timeout / 2
-    while time.monotonic() < deadline:
-        if not is_launcher_running():
-            time.sleep(1)  # margen para que se liberen los archivos
-            return
-        time.sleep(0.5)
-    raise SwitcherError("No se pudo cerrar el Epic Games Launcher.")
+    close_processes(LAUNCHER_PROCESSES, "el Epic Games Launcher", timeout)
 
 
 def launch_launcher() -> None:

@@ -50,3 +50,39 @@ def launcher_exe() -> Path | None:
                 Path(os.environ[pf]) / "Epic Games" / "Launcher" / "Portal" / "Binaries" / "Win64" / "EpicGamesLauncher.exe"
             )
     return next((c for c in candidates if c.is_file()), None)
+
+
+# ---------------------------------------------------------------- Riot
+
+def riot_client_dir() -> Path:
+    return _env_path("EPIC_SWITCHER_RIOT_DIR") or Path(os.environ["LOCALAPPDATA"]) / "Riot Games" / "Riot Client"
+
+
+def riot_settings_file() -> Path:
+    """Archivo con la sesión persistida del Riot Client (cookies de 'Mantener sesión iniciada')."""
+    return riot_client_dir() / "Data" / "RiotGamesPrivateSettings.yaml"
+
+
+def riot_lockfile() -> Path:
+    return riot_client_dir() / "Config" / "lockfile"
+
+
+def riot_data_dir() -> Path:
+    return data_dir() / "riot"
+
+
+def riot_client_exe() -> Path | None:
+    override = _env_path("EPIC_SWITCHER_RIOT_CLIENT")
+    if override:
+        return override
+    candidates = []
+    installs = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Riot Games" / "RiotClientInstalls.json"
+    try:
+        import json
+
+        data = json.loads(installs.read_text(encoding="utf-8"))
+        candidates += [Path(data[k]) for k in ("rc_default", "rc_live") if data.get(k)]
+    except (OSError, ValueError):
+        pass
+    candidates.append(Path(r"C:\Riot Games\Riot Client\RiotClientServices.exe"))
+    return next((c for c in candidates if c.is_file()), None)

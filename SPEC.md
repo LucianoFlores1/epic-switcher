@@ -83,3 +83,13 @@ Usar directorios temporales mediante las variables de entorno; simular (mock) la
 6. `ProfileNotFound` y `NoActiveSession`.
 
 Ejecutar: `python -m unittest discover -s tests -v`. Las pruebas deben pasar todas.
+
+## Riot Games (v1.2)
+
+Verificado en esta máquina: el Riot Client se ejecuta con `--persistence-path=%LOCALAPPDATA%\Riot Games\Riot Client`. La sesión de "Mantener sesión iniciada" está en `Data\RiotGamesPrivateSettings.yaml`, en el bloque `riot-login: persist:` (cookies `ssid`, `sub`, `clid`...). Sin la casilla marcada, `persist: null`. No hay ninguna entrada de Riot en el Administrador de credenciales.
+
+- Identidad de la cuenta: sha256 de la cookie `sub` (PUUID), truncado. El PUUID nunca se guarda en claro en `profiles.json`.
+- Nombre: el Riot ID se pide a la API local del cliente (`Config\lockfile`, `/player-account/aliases/v1/active`) solo si el cliente está abierto; si no, lo escribe el usuario.
+- Cambiar: cerrar el cliente y los juegos (`RiotClientServices`, `Riot Client`, `VALORANT*`, `LeagueClient*`, `League of Legends`) → guardar la cuenta activa → backup → copiar el archivo del perfil → abrir `RiotClientServices.exe` (ruta en `C:\ProgramData\Riot Games\RiotClientInstalls.json`).
+- Añadir cuenta: reemplazar el bloque `riot-login` por `persist: null`, conservando `rso-authenticator.tdid` (id de dispositivo).
+- Datos en `%APPDATA%\EpicSwitcher\riot\` (los perfiles de Epic siguen en su sitio de siempre).
