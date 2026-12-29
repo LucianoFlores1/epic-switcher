@@ -145,6 +145,23 @@ class RiotTests(unittest.TestCase):
         riot.delete_profile(p.id)
         self.assertEqual(riot.list_profiles(), [])
 
+    def test_session_status(self):
+        self.put(EMPTY)
+        with mock.patch.object(riot, "_local_get", return_value=None):
+            self.assertEqual(riot.session_status(), "closed")
+        with mock.patch.object(riot, "_local_get", return_value={"type": "authenticated", "persistLogin": False}):
+            self.assertEqual(riot.session_status(), "not_saved")
+        with mock.patch.object(riot, "_local_get", return_value={"type": "error", "persistLogin": False}):
+            self.assertEqual(riot.session_status(), "logged_out")
+        self.put(session("PUUID-A", "A1"))
+        self.assertEqual(riot.session_status(), "saved")
+
+    def test_fetch_riot_id_formats(self):
+        with mock.patch.object(riot, "_local_get", side_effect=[{"game_name": "Mario", "tag_line": "LAS"}]):
+            self.assertEqual(riot.fetch_riot_id(), "Mario#LAS")
+        with mock.patch.object(riot, "_local_get", side_effect=[None, None]):
+            self.assertIsNone(riot.fetch_riot_id())
+
     def test_epic_and_riot_profiles_are_separate(self):
         self.put(session("PUUID-A", "A1"))
         riot.save_current()

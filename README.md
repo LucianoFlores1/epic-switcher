@@ -12,16 +12,18 @@ Abre `EpicSwitcher.exe` (ver *Generar el .exe*). También puedes abrir `run.pyw`
 1. Abre Epic con tu cuenta A y pulsa **Guardar cuenta actual**.
 2. Pulsa **Añadir cuenta**. Epic se cierra, la cuenta A se guarda y Epic se vuelve a abrir sin sesión.
 3. Inicia sesión con la cuenta B. Si el inicio de sesión se abre en el navegador y entra solo con la cuenta A, cierra la sesión **en la web de Epic del navegador** (eso no afecta a la sesión guardada) y entra con B.
-4. Pulsa **Guardar cuenta actual**.
+4. La cuenta se guarda sola en cuanto entras; no hace falta pulsar nada más.
 5. Repite los pasos 2 a 4 con cada cuenta que quieras añadir.
 
 Después, cada cuenta tiene su botón **Cambiar**.
 
 ### Primera vez: registrar tus cuentas de Riot
-1. En la pestaña **Riot Games**, con el Riot Client abierto, inicia sesión **marcando "Mantener sesión iniciada"**. Sin esa casilla, el cliente no guarda la sesión y no hay nada que copiar.
-2. Pulsa **Guardar cuenta actual** y ponle un nombre. Si el cliente está abierto, el Riot ID se muestra solo.
-3. Pulsa **Añadir cuenta**. El Riot Client y sus juegos se cierran, la cuenta actual se guarda y el cliente se abre sin sesión.
-4. Inicia sesión con la otra cuenta, otra vez marcando "Mantener sesión iniciada", y pulsa **Guardar cuenta actual**.
+Riot solo guarda la sesión en el equipo si al entrar se marca **"Mantener sesión iniciada"**. Esa casilla está en la pantalla de inicio de sesión del Riot Client, debajo del usuario y la contraseña. Sin ella, la sesión vive solo en la memoria del cliente (`persistLogin: false`) y no se puede copiar.
+
+1. En la pestaña **Riot Games**, pulsa **Guardar cuenta actual**.
+   - Si tu sesión ya está guardada, se guarda al momento y su nombre es tu Riot ID.
+   - Si entraste sin la casilla, la app te lo explica y te ofrece reiniciar el Riot Client. **No hace falta cerrar sesión.** Vuelves a entrar una vez marcando la casilla y la cuenta se guarda sola.
+2. Para otra cuenta, pulsa **Añadir cuenta**, entra con ella (con la casilla marcada) y se guarda sola.
 
 Al cambiar de cuenta de Riot se cierra el juego que tengas abierto; la app te avisa antes.
 

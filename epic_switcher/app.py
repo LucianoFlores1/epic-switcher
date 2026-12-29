@@ -19,6 +19,12 @@ MUTED = "#9a9aa2"
 DISABLED = "#3a3a40"
 TAB_IDLE = "#1b1b1f"
 FONT = "Segoe UI"
+WATCH_INTERVAL_MS = 2000
+WATCH_TIMEOUT_MS = 10 * 60 * 1000
+CHECKBOX_HELP = (
+    "La casilla 'Mantener sesión iniciada' está en la pantalla de inicio de sesión del Riot Client, "
+    "debajo de los campos de usuario y contraseña, justo antes de la flecha para entrar."
+)
 
 
 @dataclass(frozen=True)
@@ -85,6 +91,7 @@ class App(tk.Tk):
         self._busy = False
         self._buttons: list[tk.Button] = []
         self.platform = EPIC
+        self._watch: dict[str, int] = {}  # plataforma -> ms restantes esperando un inicio de sesión
 
         # pestañas
         tabs = tk.Frame(self, bg=BG)
@@ -171,14 +178,25 @@ class App(tk.Tk):
         self._set_busy(True)
         self.set_status(label)
 
-        def worker():
+        result: dict = {}
+
+        def worker():  # no toca tkinter: deja el resultado y el hilo principal lo recoge
             try:
                 fn()
-                self.after(0, lambda: self._finish(done_msg, None))
+                result["ok"] = True
             except Exception as e:  # noqa: BLE001
-                self.after(0, lambda err=e: self._finish(None, err))
+                result["err"] = e
 
-        threading.Thread(target=worker, daemon=True).start()
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+
+        def poll():
+            if thread.is_alive():
+                self.after(100, poll)
+            else:
+                self._finish(done_msg if "ok" in result else None, result.get("err"))
+
+        self.after(100, poll)
 
     def _finish(self, msg, err) -> None:
         self._set_busy(False)
@@ -293,8 +311,10 @@ class App(tk.Tk):
     def on_save(self) -> None:
         pf, m = self.platform, self.platform.module
         if not m.current_account():
-            extra = " (inicia sesión marcando 'Mantener sesión iniciada')" if pf is RIOT else ""
-            messagebox.showinfo(APP_NAME, f"No hay ninguna sesión de {pf.client} activa para guardar{extra}.", parent=self)
+            if pf is RIOT:
+                self._riot_not_saved_flow()
+            else:
+                messagebox.showinfo(APP_NAME, "No hay ninguna sesión de Epic activa para guardar.", parent=self)
             return
         name = None
         if pf.ask_name_on_save and not m.active_profile_id():
@@ -307,15 +327,76 @@ class App(tk.Tk):
             name = name.strip() or default
         self.run_task("Guardando cuenta…", lambda: m.save_current(name), "Cuenta guardada.")
 
+    def _riot_not_saved_flow(self) -> None:
+        status = riot.session_status()
+        if status == "not_saved":
+            ok = messagebox.askyesno(
+                "Guardar cuenta de Riot",
+                "Tu sesión de Riot está abierta, pero Riot no la guardó en este equipo porque al entrar no se "
+                "marcó 'Mantener sesión iniciada'. Así, el switcher no tiene nada que copiar.\n\n"
+                "No hace falta cerrar sesión. El switcher reinicia el Riot Client y tú vuelves a entrar UNA vez "
+                "marcando esa casilla. La cuenta se guarda sola en cuanto entres.\n\n"
+                f"{CHECKBOX_HELP}\n\n"
+                "Si tienes un juego de Riot abierto, se cerrará. ¿Reiniciar el Riot Client ahora?",
+                parent=self,
+            )
+            if ok:
+                self.run_task("Reiniciando el Riot Client…", riot.prepare_add_account,
+                              "Entra marcando 'Mantener sesión iniciada': la cuenta se guardará sola.")
+                self.start_watch(RIOT)
+        elif status == "closed":
+            messagebox.showinfo(
+                APP_NAME, "El Riot Client está cerrado. Ábrelo, inicia sesión marcando 'Mantener sesión "
+                f"iniciada' y vuelve a pulsar 'Guardar cuenta actual'.\n\n{CHECKBOX_HELP}", parent=self)
+        else:
+            messagebox.showinfo(
+                APP_NAME, "El Riot Client no tiene ninguna sesión iniciada. Entra marcando 'Mantener sesión "
+                f"iniciada': la cuenta se guardará sola.\n\n{CHECKBOX_HELP}", parent=self)
+            self.start_watch(RIOT)
+
+    # ------------------------------------------------------------ guardado automático
+    def start_watch(self, pf: Platform) -> None:
+        """Espera a que se inicie sesión en `pf` y guarda la cuenta sola (hasta 10 min)."""
+        first = pf.key not in self._watch
+        self._watch[pf.key] = WATCH_TIMEOUT_MS
+        if first:
+            self.after(WATCH_INTERVAL_MS, lambda: self._watch_tick(pf))
+
+    def _watch_tick(self, pf: Platform) -> None:
+        if pf.key not in self._watch:
+            return
+        m = pf.module
+        # Epic escribe auth.json y la credencial al entrar: se espera a tener las dos.
+        ready = m.current_account() and (pf is not EPIC or core._cred_read() is not None)
+        if not self._busy and ready:
+            # Si la cuenta ya existía se actualiza; si es nueva, Riot toma el nombre del Riot ID.
+            del self._watch[pf.key]
+            if self.platform is not pf:
+                self.select(pf)
+            self.run_task("Guardando la cuenta nueva…", lambda: m.save_current(None),
+                          "Cuenta guardada automáticamente.")
+            return
+        self._watch[pf.key] -= WATCH_INTERVAL_MS
+        if self._watch[pf.key] <= 0:
+            del self._watch[pf.key]
+            if self.platform is pf:
+                self.set_status("Se dejó de esperar el inicio de sesión. Pulsa 'Guardar cuenta actual' al entrar.")
+            return
+        self.after(WATCH_INTERVAL_MS, lambda: self._watch_tick(pf))
+
     def on_add(self) -> None:
         pf, m = self.platform, self.platform.module
         if not self._confirm_close_games():
             return
-        if messagebox.askokcancel("Añadir cuenta", pf.add_text, parent=self):
+        text = pf.add_text.replace(
+            "y después pulsa 'Guardar cuenta actual'", "y la cuenta se guardará sola"
+        ) + (f"\n\n{CHECKBOX_HELP}" if pf is RIOT else "")
+        if messagebox.askokcancel("Añadir cuenta", text, parent=self):
             self.run_task(
                 "Preparando…", m.prepare_add_account,
-                f"Inicia sesión en {pf.client} y luego pulsa 'Guardar cuenta actual'.",
+                f"Inicia sesión en {pf.client}: la cuenta se guardará sola.",
             )
+            self.start_watch(pf)
 
     def on_rename(self, p: core.Profile) -> None:
         name = simpledialog.askstring("Renombrar", "Nuevo nombre:", initialvalue=p.name, parent=self)

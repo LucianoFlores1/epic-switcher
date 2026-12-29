@@ -108,8 +108,8 @@ def clear_session_text(text: str) -> str:
 
 # ---------------------------------------------------------------- nombre (Riot ID) por la API local
 
-def fetch_riot_id(timeout: float = 3) -> str | None:
-    """Riot ID (nombre#tag) de la sesión abierta, vía la API local del cliente. None si no está disponible."""
+def _local_get(path: str, timeout: float = 3):
+    """GET a la API local del Riot Client (datos del lockfile). Devuelve el JSON o None."""
     try:
         parts = paths.riot_lockfile().read_text(encoding="utf-8").strip().split(":")
         port, password, proto = parts[2], parts[3], parts[4]
@@ -119,12 +119,32 @@ def fetch_riot_id(timeout: float = 3) -> str | None:
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE  # certificado autofirmado del cliente local
     auth = base64.b64encode(f"riot:{password}".encode()).decode()
+    req = urllib.request.Request(f"{proto}://127.0.0.1:{port}{path}", headers={"Authorization": f"Basic {auth}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+            return json.loads(r.read().decode())
+    except (OSError, ValueError):
+        return None
+
+
+def session_status() -> str:
+    """'saved' (sesión guardada en disco), 'not_saved' (abierta pero sin 'Mantener sesión iniciada'),
+    'logged_out' (cliente abierto sin sesión) o 'closed' (cliente cerrado)."""
+    if current_account():
+        return "saved"
+    data = _local_get("/rso-auth/v1/session")
+    if not isinstance(data, dict):
+        return "closed" if not running_processes(CLIENT_PROCESSES) else "logged_out"
+    if data.get("type") == "authenticated" and not data.get("persistLogin"):
+        return "not_saved"
+    return "logged_out"
+
+
+def fetch_riot_id(timeout: float = 3) -> str | None:
+    """Riot ID (nombre#tag) de la sesión abierta, vía la API local del cliente. None si no está disponible."""
     for path in ("/player-account/aliases/v1/active", "/riot-client-auth/v1/userinfo"):
-        req = urllib.request.Request(f"{proto}://127.0.0.1:{port}{path}", headers={"Authorization": f"Basic {auth}"})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
-                data = json.loads(r.read().decode())
-        except (OSError, ValueError):
+        data = _local_get(path, timeout)
+        if not isinstance(data, dict):
             continue
         if isinstance(data, dict) and isinstance(data.get("userInfo"), str):
             try:
